@@ -50,7 +50,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        CrashReporter.install(this)
         super.onCreate(savedInstanceState)
         CrashReporter.showPendingReport(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

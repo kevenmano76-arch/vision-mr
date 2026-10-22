@@ -28,7 +28,7 @@ object CrashReporter {
 
     /** Instala o gerenciador de erros. Chame logo no início de MainActivity.onCreate. */
     fun install(context: Context) {
-        val appContext = context.applicationContext
+        val appContext = context
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
