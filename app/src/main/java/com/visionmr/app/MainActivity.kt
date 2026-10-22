@@ -50,7 +50,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashReporter.install(this)
         super.onCreate(savedInstanceState)
+        CrashReporter.showPendingReport(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         ui = Ui(launchUrl = { url ->
@@ -76,7 +78,7 @@ class MainActivity : ComponentActivity() {
 
         try {
             tracker = HandTracker(this) { hands -> renderer.latestHands = hands }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "Falha ao carregar o modelo de mãos", e)
             toast("Modelo de mãos ausente. Rode scripts/setup-cardboard-sdk.sh.")
         }
