@@ -51,6 +51,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            startApp()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erro ao iniciar", t)
+            showFatal(t)
+        }
+    }
+
+    /** Mostra o erro completo na tela, em vez de fechar o app. */
+    private fun showFatal(t: Throwable) {
+        val trace = java.io.StringWriter().also { t.printStackTrace(java.io.PrintWriter(it)) }.toString()
+        val textView = android.widget.TextView(this).apply {
+            text = "ERRO AO INICIAR O APP\n\n$trace"
+            textSize = 11f
+            setTextIsSelectable(true)
+            setPadding(32, 32, 32, 32)
+            setTextColor(android.graphics.Color.WHITE)
+            setBackgroundColor(android.graphics.Color.rgb(20, 20, 30))
+        }
+        setContentView(android.widget.ScrollView(this).apply { addView(textView) })
+    }
+
+    private fun startApp() {
         CrashReporter.showPendingReport(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
