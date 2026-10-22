@@ -21,19 +21,19 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Instalar Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Instalar NDK, plataforma e build-tools
+        # O Android SDK já vem instalado nas máquinas do GitHub (ANDROID_HOME).
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "ndk;29.0.14206865" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "ndk;29.0.14206865" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Baixar Google Cardboard SDK
+      - name: Baixar Google Cardboard SDK e modelo de mãos
         run: bash scripts/setup-cardboard-sdk.sh
 
       - name: Gerar APK de debug
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
       - name: Enviar APK como artefato
         uses: actions/upload-artifact@v4
