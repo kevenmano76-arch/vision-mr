@@ -20,6 +20,24 @@ else
   echo ">> Cardboard SDK já existe em third_party/cardboard (pulando clone)."
 fi
 
+# Ajuste no CMake do módulo :sdk (feito uma vez por clone):
+#  - o SDK não compila a biblioteca JNI "libcardboard_sdk_jni.so" que o CardboardView
+#    carrega (ela só existe no app de exemplo "paperscope"). Adicionamos aqui.
+#  - o SDK esconde os símbolos internos (cardboard_api.lds); removemos esse filtro para
+#    que a biblioteca JNI compartilhe a mesma cópia de jni_utils.
+if ! grep -q "Vision MR patch" "$DEST/sdk/CMakeLists.txt"; then
+  cat >> "$DEST/sdk/CMakeLists.txt" <<'EOF'
+
+# --- Vision MR patch: biblioteca JNI usada pela API Java (CardboardView) ---
+set_property(TARGET GfxPluginCardboard PROPERTY LINK_FLAGS "")
+add_library(cardboard_sdk_jni SHARED
+    ${CMAKE_CURRENT_SOURCE_DIR}/../java_api/src/main/jni/cardboard_jni.cc)
+target_include_directories(cardboard_sdk_jni PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(cardboard_sdk_jni PRIVATE GfxPluginCardboard ${ANDROID_LIB} ${LOG_LIB} ${GLESv2_LIB})
+# --- fim do patch ---
+EOF
+fi
+
 # O módulo :sdk do Cardboard procura os .proto em <raiz-do-projeto>/proto.
 rm -rf "$ROOT/proto"
 cp -r "$DEST/proto" "$ROOT/proto"
