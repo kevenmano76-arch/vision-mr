@@ -6,7 +6,7 @@ import androidx.activity.ComponentActivity
 
 /**
  * TESTE DE ISOLAMENTO: tela mínima, sem Cardboard, câmera ou detecção de mãos.
- * A versão completa está guardada em MainActivity.full.kt.txt (no histórico do Git).
+ * A versão completa está no commit 3a26157.
  */
 class MainActivity : ComponentActivity() {
 
