@@ -20,7 +20,8 @@ class Hit(val panel: Panel, val u: Float, val v: Float, val point: FloatArray, v
 
 /**
  * Janela de VR. O conteúdo é desenhado num Bitmap com Canvas e enviado como textura.
- * A barra branca embaixo (handle) serve para arrastar a janela.
+ * A barra branca embaixo (handle) serve para arrastar a janela. Também dá para arrastar
+ * pinçando em qualquer parte da janela que não seja botão.
  */
 abstract class Panel(
     protected val ui: Ui,
@@ -30,12 +31,15 @@ abstract class Panel(
     var z: Float,
     val width: Float,
     val height: Float,
+    val pxW: Int = 1024,
 ) {
-    val pxW = 1024
     val pxH = (pxW * height / width).toInt()
     val bitmap: Bitmap = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
 
     val buttons = ArrayList<Button>()
+
+    /** Marcado como volátil porque a lista de apps pode pedir redesenho de outra thread. */
+    @Volatile
     var dirty = true
     var texture = 0
     var hoverIndex = -1
@@ -116,7 +120,7 @@ abstract class Panel(
         c.drawText(s, x, y, paint)
     }
 
-    private fun lighten(color: Int): Int {
+    protected fun lighten(color: Int): Int {
         val r = minOf(255, Color.red(color) + 45)
         val g = minOf(255, Color.green(color) + 45)
         val b = minOf(255, Color.blue(color) + 45)
@@ -130,19 +134,26 @@ abstract class Panel(
 }
 
 /** Gerencia painéis, janelas abertas e o raycast das mãos. */
-class Ui(private val launchUrl: (String) -> Unit) {
+class Ui(
+    private val launchUrl: (String) -> Unit,
+    private val launchPackage: (String) -> Unit,
+) {
 
     val menu = MenuPanel(this)
     val browser = BrowserPanel(this)
     val library = LibraryPanel(this)
     val store = StorePanel(this)
+    val scenePanel = ScenePanel(this)
+    val calculator = CalculatorPanel(this)
+    val phoneApps = PhoneAppsPanel(this)
 
     /** Janelas abertas. A última da lista é a que está na frente. */
     private val windows = ArrayList<Panel>()
     private val slots = listOf(-1.15f to 0.25f, 0f to 0.3f, 1.15f to 0.25f)
 
-    val scenes = listOf("Espaço")
-    var sceneIndex = 0
+    /** Cenários. A ordem precisa bater com SCENE_* abaixo. */
+    val scenes = listOf("Espaço", "Floresta", "Câmera normal")
+    var sceneIndex = SCENE_SPACE
         private set
 
     val sceneName: String get() = scenes[sceneIndex]
@@ -173,12 +184,15 @@ class Ui(private val launchUrl: (String) -> Unit) {
         if (windows.remove(panel)) windows.add(panel)
     }
 
-    fun cycleScene() {
-        sceneIndex = (sceneIndex + 1) % scenes.size
+    fun selectScene(index: Int) {
+        sceneIndex = index.coerceIn(0, scenes.size - 1)
         menu.dirty = true
+        scenePanel.dirty = true
     }
 
     fun openUrl(url: String) = launchUrl(url)
+
+    fun openApp(packageName: String) = launchPackage(packageName)
 
     /** Atualiza o relógio do menu uma vez por segundo. */
     fun update(nowMs: Long) {
@@ -221,5 +235,8 @@ class Ui(private val launchUrl: (String) -> Unit) {
 
     companion object {
         const val WINDOW_Z = -2.3f
+        const val SCENE_SPACE = 0
+        const val SCENE_FOREST = 1
+        const val SCENE_CAMERA = 2
     }
 }

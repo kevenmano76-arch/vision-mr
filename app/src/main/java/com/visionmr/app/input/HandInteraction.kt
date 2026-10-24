@@ -80,14 +80,16 @@ class HandInteraction(private val ui: Ui) {
 
             // Início da pinça = clique (ou início de arrasto na barra branca)
             if (pinchNow && !st.pinching && hit != null) {
-                if (hit.v >= Panel.HANDLE_V) {
+                val index = hit.panel.hitTestButton(hit.u, hit.v)
+                if (index >= 0) {
+                    // Pinça em cima de um botão: clica
+                    hit.panel.buttons[index].onClick()
+                } else {
+                    // Pinça na janela fora dos botões (inclusive na barra branca): arrasta
                     st.dragPanel = hit.panel
                     st.dragOffX = hit.panel.cx - hit.point[0]
                     st.dragOffY = hit.panel.cy - hit.point[1]
                     ui.bringToFront(hit.panel)
-                } else {
-                    val index = hit.panel.hitTestButton(hit.u, hit.v)
-                    if (index >= 0) hit.panel.buttons[index].onClick()
                 }
             }
 

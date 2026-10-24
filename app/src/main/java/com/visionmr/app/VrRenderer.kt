@@ -1,5 +1,6 @@
 package com.visionmr.app
 
+import android.graphics.Bitmap
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.opengl.Matrix
@@ -12,11 +13,13 @@ import com.visionmr.app.gl.QuadMesh
 import com.visionmr.app.gl.SphereMesh
 import com.visionmr.app.hand.HandTracker
 import com.visionmr.app.input.HandInteraction
+import com.visionmr.app.scene.ForestScene
 import com.visionmr.app.scene.SpaceScene
 import com.visionmr.app.ui.Panel
 import com.visionmr.app.ui.Ui
 import javax.microedition.khronos.egl.EGLConfig
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /**
  * Renderer estéreo do Cardboard. Desenha, nesta ordem:
@@ -34,8 +37,16 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
     @Volatile
     var frameAspect = 4f / 3f
 
+    /** Último frame da câmera traseira (escrito pela thread da câmera). */
+    @Volatile
+    var latestFrame: Bitmap? = null
+
     @Volatile
     private var viewerClickPending = false
+
+    /** Frame que já foi enviado para a textura da câmera (só usado na thread de render). */
+    private var uploadedFrame: Bitmap? = null
+    private var cameraTexture = 0
 
     private val headView = FloatArray(16)
     private val invHead = FloatArray(16)
@@ -63,7 +74,8 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
     private lateinit var quad: QuadMesh
     private lateinit var sphere: SphereMesh
     private lateinit var cube: CubeMesh
-    private var skyTexture = 0
+    /** Texturas dos cenários: [0] Espaço, [1] Floresta. */
+    private val skyTextures = IntArray(2)
 
     /** Chamado pelo botão do viewer Cardboard (thread de UI). */
     fun requestViewerClick() {
@@ -94,7 +106,8 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
         sphere = SphereMesh(48, 24)
         cube = CubeMesh()
 
-        skyTexture = createTexture(SpaceScene.createSkyBitmap())
+        skyTextures[0] = createTexture(SpaceScene.createSkyBitmap())
+        skyTextures[1] = createTexture(ForestScene.createSkyBitmap())
     }
 
     override fun onSurfaceChanged(width: Int, height: Int) {
@@ -114,6 +127,18 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
         }
         interaction.update(hands, aspect, headView, invHead)
 
+        // Câmera de fundo: envia o frame novo para a textura (só quando o cenário é a câmera)
+        val frame = latestFrame
+        if (ui.sceneIndex == Ui.SCENE_CAMERA && frame != null && frame !== uploadedFrame) {
+            uploadedFrame = frame
+            if (cameraTexture == 0) {
+                cameraTexture = createTexture(frame)
+            } else {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, cameraTexture)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, frame, 0)
+            }
+        }
+
         ui.update(System.currentTimeMillis())
         for (panel in ui.allPanels()) {
             if (panel.dirty) {
@@ -129,13 +154,25 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
         val view = eye.getEyeView()
         val eyeFromHead = eye.getEyeFromHead()
 
-        // 1. Cenário "Espaço" (sempre atrás de tudo, sem escrever profundidade)
+        // Projeção * olho (sem a visão do mundo): usada pelo que acompanha a cabeça
+        Matrix.multiplyMM(pe, 0, projection, 0, eyeFromHead, 0)
+
+        // 1. Fundo: câmera do celular (presa à cabeça) ou cenário (sempre atrás de tudo)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthMask(false)
-        Matrix.setIdentityM(model, 0)
-        Matrix.scaleM(model, 0, SKY_RADIUS, SKY_RADIUS, SKY_RADIUS)
-        multiply3(projection, view, model)
-        drawTexturedSphere(skyTexture, mvp, WHITE)
+        if (ui.sceneIndex == Ui.SCENE_CAMERA && cameraTexture != 0) {
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, 0f, 0f, -CAMERA_DISTANCE)
+            Matrix.scaleM(model, 0, CAMERA_HEIGHT * frameAspect, CAMERA_HEIGHT, 1f)
+            Matrix.multiplyMM(mvp, 0, pe, 0, model, 0)
+            drawTexturedQuad(cameraTexture, mvp, WHITE)
+        } else {
+            val sky = if (ui.sceneIndex == Ui.SCENE_FOREST) skyTextures[1] else skyTextures[0]
+            Matrix.setIdentityM(model, 0)
+            Matrix.scaleM(model, 0, SKY_RADIUS, SKY_RADIUS, SKY_RADIUS)
+            multiply3(projection, view, model)
+            drawTexturedSphere(sky, mvp, WHITE)
+        }
         GLES20.glDepthMask(true)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
 
@@ -150,7 +187,6 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
         }
 
         // 3. Mãos (presas à cabeça): esqueleto e linha branca
-        Matrix.multiplyMM(pe, 0, projection, 0, eyeFromHead, 0)
         for (hand in interaction.visuals) {
             val skeleton = if (hand.isLeft) SKELETON_LEFT else SKELETON_RIGHT
             for (j in 0 until 21) {
@@ -283,6 +319,12 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
 
     companion object {
         private const val SKY_RADIUS = 60f
+
+        /** Distância da câmera de fundo, na frente da cabeça (mesmo plano usado pelas mãos). */
+        private const val CAMERA_DISTANCE = 2f
+
+        /** Altura da imagem da câmera: cobre o campo de visão vertical de 60°. */
+        private val CAMERA_HEIGHT = (2.0 * CAMERA_DISTANCE * tan(Math.toRadians(30.0))).toFloat()
         private const val JOINT_SIZE = 0.012f
         private const val BONE_THICKNESS = 0.005f
         private const val POINTER_THICKNESS = 0.004f

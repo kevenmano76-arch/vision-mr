@@ -23,6 +23,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import com.google.cardboard.sdk.CardboardView
+import com.visionmr.app.apps.AppCatalog
 import com.visionmr.app.hand.HandTracker
 import com.visionmr.app.ui.Ui
 import java.util.concurrent.Executors
@@ -77,7 +78,7 @@ class MainActivity : ComponentActivity() {
         CrashReporter.showPendingReport(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        ui = Ui(launchUrl = { url ->
+        ui = Ui(launchPackage = { pkg -> openPhoneApp(pkg) }, launchUrl = { url ->
             // Abre o navegador do sistema (sempre na thread principal)
             mainHandler.post {
                 try {
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
             }
         })
         renderer = VrRenderer(ui)
+        AppCatalog.load(this) { ui.phoneApps.dirty = true }
 
         cardboardView = CardboardView(this).apply {
             setRenderer(renderer)
@@ -109,6 +111,23 @@ class MainActivity : ComponentActivity() {
             startCamera()
         } else {
             cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    /** Abre um app instalado no celular, em outra tela. */
+    private fun openPhoneApp(packageName: String) {
+        mainHandler.post {
+            try {
+                val intent = packageManager.getLaunchIntentForPackage(packageName)
+                if (intent != null) {
+                    startActivity(intent)
+                } else {
+                    toast("Não foi possível abrir este app.")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Não foi possível abrir $packageName", e)
+                toast("Não foi possível abrir este app.")
+            }
         }
     }
 
@@ -145,6 +164,7 @@ class MainActivity : ComponentActivity() {
                 Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
             }
             renderer.frameAspect = frame.width.toFloat() / frame.height
+            renderer.latestFrame = frame
             tracker?.detectAsync(frame, SystemClock.uptimeMillis())
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao processar frame", e)
