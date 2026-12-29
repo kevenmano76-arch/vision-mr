@@ -19,7 +19,6 @@ import com.visionmr.app.ui.Panel
 import com.visionmr.app.ui.Ui
 import javax.microedition.khronos.egl.EGLConfig
 import kotlin.math.sqrt
-import kotlin.math.tan
 
 /**
  * Renderer estéreo do Cardboard. Desenha, nesta ordem:
@@ -162,8 +161,17 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
         GLES20.glDepthMask(false)
         if (ui.sceneIndex == Ui.SCENE_CAMERA && cameraTexture != 0) {
             Matrix.setIdentityM(model, 0)
+            // Quad da câmera: cobre o olho inteiro e usa o mesmo retângulo que o rastreio
+            val tanY = 1f / projection[5]
+            val tanX = 1f / projection[0]
+            val eyeHalfH = CAMERA_DISTANCE * tanY
+            val eyeHalfW = CAMERA_DISTANCE * tanX
+            val a = frameAspect
+            val halfH = maxOf(eyeHalfH, eyeHalfW / a)
+            val halfW = halfH * a
+            interaction.setPlane(halfW, halfH)
             Matrix.translateM(model, 0, 0f, 0f, -CAMERA_DISTANCE)
-            Matrix.scaleM(model, 0, CAMERA_HEIGHT * frameAspect, CAMERA_HEIGHT, 1f)
+            Matrix.scaleM(model, 0, 2f * halfW, 2f * halfH, 1f)
             Matrix.multiplyMM(mvp, 0, pe, 0, model, 0)
             drawTexturedQuad(cameraTexture, mvp, WHITE)
         } else {
@@ -188,17 +196,17 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
 
         // 3. Mãos (presas à cabeça): contorno azul brilhante e linha branca
         for (hand in interaction.visuals) {
-            // Brilho: traço largo e transparente por trás, depois o traço fino e forte
-            for (i in 0 until OUTLINE.size - 1) {
-                val a = OUTLINE[i] * 3
-                val b = OUTLINE[i + 1] * 3
-                segmentModel(hand.joints, a, hand.joints, b, OUTLINE_GLOW_THICKNESS, model)
+            // Contorno em volta da mão: brilho largo e transparente por trás, depois o traço fino
+            val outline = hand.outline
+            val n = outline.size / 3
+            for (i in 0 until n) {
+                val j = (i + 1) % n
+                segmentModel(outline, i * 3, outline, j * 3, OUTLINE_GLOW_THICKNESS, model)
                 drawColorCube(pe, OUTLINE_GLOW_COLOR)
             }
-            for (i in 0 until OUTLINE.size - 1) {
-                val a = OUTLINE[i] * 3
-                val b = OUTLINE[i + 1] * 3
-                segmentModel(hand.joints, a, hand.joints, b, OUTLINE_THICKNESS, model)
+            for (i in 0 until n) {
+                val j = (i + 1) % n
+                segmentModel(outline, i * 3, outline, j * 3, OUTLINE_THICKNESS, model)
                 drawColorCube(pe, OUTLINE_COLOR)
             }
 
@@ -324,9 +332,6 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
 
         /** Distância da câmera de fundo, na frente da cabeça (mesmo plano usado pelas mãos). */
         private const val CAMERA_DISTANCE = 2f
-
-        /** Altura da imagem da câmera: cobre o campo de visão vertical de 60°. */
-        private val CAMERA_HEIGHT = (2.0 * CAMERA_DISTANCE * tan(Math.toRadians(30.0))).toFloat()
         private const val OUTLINE_THICKNESS = 0.0035f
         private const val OUTLINE_GLOW_THICKNESS = 0.012f
         private const val POINTER_THICKNESS = 0.004f
@@ -336,18 +341,6 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
         private val OUTLINE_COLOR = floatArrayOf(0.45f, 0.85f, 1f, 1f)
         private val OUTLINE_GLOW_COLOR = floatArrayOf(0.2f, 0.6f, 1f, 0.22f)
         private val POINTER_COLOR = floatArrayOf(1f, 1f, 1f, 1f)
-
-        /**
-         * Caminho do contorno da mão pelos 21 pontos do MediaPipe: começa no pulso,
-         * sobe pela borda do polegar e de cada dedo, e volta pela base.
-         */
-        private val OUTLINE = intArrayOf(
-            0, 1, 2, 3, 4, 3, 2, 1, 5,
-            6, 7, 8, 7, 6, 5, 9,
-            10, 11, 12, 11, 10, 9, 13,
-            14, 15, 16, 15, 14, 13, 17,
-            18, 19, 20, 19, 18, 17, 0,
-        )
 
         private fun normalize(v: FloatArray): FloatArray {
             val len = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).coerceAtLeast(1e-6f)
