@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: ['**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -10,6 +11,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
 
     steps:
       - name: Baixar código
@@ -41,3 +44,12 @@ jobs:
           name: vision-mr-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publicar release com o APK (só em tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" app/build/outputs/apk/debug/*.apk \
+            --title "Vision MR $GITHUB_REF_NAME" \
+            --notes "APK de teste. Repositório privado: só quem tem acesso vê este release."

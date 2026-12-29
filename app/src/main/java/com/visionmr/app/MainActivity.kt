@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.View
@@ -24,7 +23,6 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import com.google.cardboard.sdk.CardboardView
 import com.visionmr.app.apps.AppCatalog
-import com.visionmr.app.hand.HandTracker
 import com.visionmr.app.ui.Ui
 import java.util.concurrent.Executors
 
@@ -37,7 +35,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var cardboardView: CardboardView
     private lateinit var renderer: VrRenderer
     private lateinit var ui: Ui
-    private var tracker: HandTracker? = null
 
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -100,13 +97,6 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(cardboardView)
 
-        try {
-            tracker = HandTracker(this) { hands -> renderer.latestHands = hands }
-        } catch (e: Throwable) {
-            Log.e(TAG, "Falha ao carregar o modelo de mãos", e)
-            toast("Modelo de mãos ausente. Rode scripts/setup-cardboard-sdk.sh.")
-        }
-
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
@@ -165,7 +155,6 @@ class MainActivity : ComponentActivity() {
             }
             renderer.frameAspect = frame.width.toFloat() / frame.height
             renderer.latestFrame = frame
-            tracker?.detectAsync(frame, SystemClock.uptimeMillis())
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao processar frame", e)
         } finally {
@@ -185,7 +174,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         cardboardView.onDestroy()
-        tracker?.close()
         analysisExecutor.shutdown()
         super.onDestroy()
     }
