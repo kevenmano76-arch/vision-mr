@@ -50,6 +50,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" app/build/outputs/apk/debug/*.apk \
+          cp app/build/outputs/apk/debug/app-debug.apk vision-mr.apk
+          gh release create "$GITHUB_REF_NAME" vision-mr.apk \
             --title "Vision MR $GITHUB_REF_NAME" \
-            --notes "APK de teste. Repositório privado: só quem tem acesso vê este release."
+            --notes "APK de teste do Vision MR."
