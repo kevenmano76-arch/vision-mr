@@ -186,18 +186,20 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
             drawTexturedQuad(panel.texture, mvp, WHITE)
         }
 
-        // 3. Mãos (presas à cabeça): esqueleto e linha branca
+        // 3. Mãos (presas à cabeça): contorno azul brilhante e linha branca
         for (hand in interaction.visuals) {
-            val skeleton = if (hand.isLeft) SKELETON_LEFT else SKELETON_RIGHT
-            for (j in 0 until 21) {
-                Matrix.setIdentityM(model, 0)
-                Matrix.translateM(model, 0, hand.joints[j * 3], hand.joints[j * 3 + 1], hand.joints[j * 3 + 2])
-                Matrix.scaleM(model, 0, JOINT_SIZE, JOINT_SIZE, JOINT_SIZE)
-                drawColorCube(pe, skeleton)
+            // Brilho: traço largo e transparente por trás, depois o traço fino e forte
+            for (i in 0 until OUTLINE.size - 1) {
+                val a = OUTLINE[i] * 3
+                val b = OUTLINE[i + 1] * 3
+                segmentModel(hand.joints, a, hand.joints, b, OUTLINE_GLOW_THICKNESS, model)
+                drawColorCube(pe, OUTLINE_GLOW_COLOR)
             }
-            for ((a, b) in HAND_BONES) {
-                segmentModel(hand.joints, a * 3, hand.joints, b * 3, BONE_THICKNESS, model)
-                drawColorCube(pe, skeleton)
+            for (i in 0 until OUTLINE.size - 1) {
+                val a = OUTLINE[i] * 3
+                val b = OUTLINE[i + 1] * 3
+                segmentModel(hand.joints, a, hand.joints, b, OUTLINE_THICKNESS, model)
+                drawColorCube(pe, OUTLINE_COLOR)
             }
 
             // Linha branca do indicador até o ponto atingido (ou até o horizonte)
@@ -325,23 +327,26 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
 
         /** Altura da imagem da câmera: cobre o campo de visão vertical de 60°. */
         private val CAMERA_HEIGHT = (2.0 * CAMERA_DISTANCE * tan(Math.toRadians(30.0))).toFloat()
-        private const val JOINT_SIZE = 0.012f
-        private const val BONE_THICKNESS = 0.005f
+        private const val OUTLINE_THICKNESS = 0.0035f
+        private const val OUTLINE_GLOW_THICKNESS = 0.012f
         private const val POINTER_THICKNESS = 0.004f
         private const val CURSOR_SIZE = 0.02f
 
         private val WHITE = floatArrayOf(1f, 1f, 1f, 1f)
-        private val SKELETON_LEFT = floatArrayOf(0.75f, 0.92f, 1f, 1f)
-        private val SKELETON_RIGHT = floatArrayOf(0.85f, 1f, 0.9f, 1f)
+        private val OUTLINE_COLOR = floatArrayOf(0.45f, 0.85f, 1f, 1f)
+        private val OUTLINE_GLOW_COLOR = floatArrayOf(0.2f, 0.6f, 1f, 0.22f)
         private val POINTER_COLOR = floatArrayOf(1f, 1f, 1f, 1f)
 
-        /** Conexões do esqueleto (padrão do MediaPipe Hands, 21 pontos). */
-        private val HAND_BONES = arrayOf(
-            0 to 1, 1 to 2, 2 to 3, 3 to 4,
-            0 to 5, 5 to 6, 6 to 7, 7 to 8,
-            5 to 9, 9 to 10, 10 to 11, 11 to 12,
-            9 to 13, 13 to 14, 14 to 15, 15 to 16,
-            13 to 17, 0 to 17, 17 to 18, 18 to 19, 19 to 20,
+        /**
+         * Caminho do contorno da mão pelos 21 pontos do MediaPipe: começa no pulso,
+         * sobe pela borda do polegar e de cada dedo, e volta pela base.
+         */
+        private val OUTLINE = intArrayOf(
+            0, 1, 2, 3, 4, 3, 2, 1, 5,
+            6, 7, 8, 7, 6, 5, 9,
+            10, 11, 12, 11, 10, 9, 13,
+            14, 15, 16, 15, 14, 13, 17,
+            18, 19, 20, 19, 18, 17, 0,
         )
 
         private fun normalize(v: FloatArray): FloatArray {
