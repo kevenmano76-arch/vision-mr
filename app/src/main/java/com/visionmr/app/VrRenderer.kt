@@ -24,7 +24,7 @@ import kotlin.math.tan
 /**
  * Renderer estéreo do Cardboard. Desenha, nesta ordem:
  *  1. o cenário "Espaço" (esfera ao redor do usuário);
- *  2. as janelas do menu (texturas dos painéis, presas ao mundo);
+ *  2. as janelas (texturas dos painéis, presas ao mundo);
  *  3. o esqueleto das mãos e a linha branca (presos à cabeça).
  */
 class VrRenderer(private val ui: Ui) : CardboardView.Renderer {

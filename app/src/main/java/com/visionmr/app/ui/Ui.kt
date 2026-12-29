@@ -139,7 +139,6 @@ class Ui(
     private val launchPackage: (String) -> Unit,
 ) {
 
-    val menu = MenuPanel(this)
     val browser = BrowserPanel(this)
     val library = LibraryPanel(this)
     val store = StorePanel(this)
@@ -153,14 +152,14 @@ class Ui(
 
     /** Cenários. A ordem precisa bater com SCENE_* abaixo. */
     val scenes = listOf("Espaço", "Floresta", "Câmera normal")
-    var sceneIndex = SCENE_SPACE
+    var sceneIndex = SCENE_CAMERA
         private set
 
     val sceneName: String get() = scenes[sceneIndex]
 
     private var lastSecond = -1L
 
-    fun allPanels(): List<Panel> = listOf(menu) + windows
+    fun allPanels(): List<Panel> = windows.toList()
 
     fun open(panel: Panel) {
         if (windows.contains(panel)) {
@@ -186,7 +185,6 @@ class Ui(
 
     fun selectScene(index: Int) {
         sceneIndex = index.coerceIn(0, scenes.size - 1)
-        menu.dirty = true
         scenePanel.dirty = true
     }
 
@@ -194,12 +192,11 @@ class Ui(
 
     fun openApp(packageName: String) = launchPackage(packageName)
 
-    /** Atualiza o relógio do menu uma vez por segundo. */
+    /** Controla o tempo da interface (sem menu no momento). */
     fun update(nowMs: Long) {
         val second = nowMs / 1000L
         if (second != lastSecond) {
             lastSecond = second
-            menu.dirty = true
         }
     }
 
