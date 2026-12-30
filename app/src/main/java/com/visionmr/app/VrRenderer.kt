@@ -201,6 +201,11 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
             val n = outline.size / 3
             for (i in 0 until n) {
                 val j = (i + 1) % n
+                segmentModel(outline, i * 3, outline, j * 3, OUTLINE_HALO_THICKNESS, model)
+                drawColorCube(pe, OUTLINE_HALO_COLOR)
+            }
+            for (i in 0 until n) {
+                val j = (i + 1) % n
                 segmentModel(outline, i * 3, outline, j * 3, OUTLINE_GLOW_THICKNESS, model)
                 drawColorCube(pe, OUTLINE_GLOW_COLOR)
             }
@@ -332,14 +337,16 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
 
         /** Distância da câmera de fundo, na frente da cabeça (mesmo plano usado pelas mãos). */
         private const val CAMERA_DISTANCE = 2f
-        private const val OUTLINE_THICKNESS = 0.0035f
-        private const val OUTLINE_GLOW_THICKNESS = 0.012f
+        private const val OUTLINE_THICKNESS = 0.0032f
+        private const val OUTLINE_GLOW_THICKNESS = 0.02f
+        private const val OUTLINE_HALO_THICKNESS = 0.034f
         private const val POINTER_THICKNESS = 0.004f
         private const val CURSOR_SIZE = 0.02f
 
         private val WHITE = floatArrayOf(1f, 1f, 1f, 1f)
         private val OUTLINE_COLOR = floatArrayOf(0.45f, 0.85f, 1f, 1f)
-        private val OUTLINE_GLOW_COLOR = floatArrayOf(0.2f, 0.6f, 1f, 0.22f)
+        private val OUTLINE_GLOW_COLOR = floatArrayOf(0.2f, 0.6f, 1f, 0.3f)
+        private val OUTLINE_HALO_COLOR = floatArrayOf(0.1f, 0.4f, 1f, 0.12f)
         private val POINTER_COLOR = floatArrayOf(1f, 1f, 1f, 1f)
 
         private fun normalize(v: FloatArray): FloatArray {

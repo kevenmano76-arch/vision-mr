@@ -146,69 +146,119 @@ class HandInteraction(private val ui: Ui) {
     }
 
     /**
-     * Contorno em volta da mão, em coordenadas da imagem (x,y de 0 a 1), com a proporção corrigida.
-     * Cada dedo vira um traço com dois lados (um para fora e outro para dentro), com ponta arredondada.
-     * Os lados se ligam pelas bases (vales entre os dedos) e fecham no pulso.
-     * Retorna pares x,y em sequência.
+     * Contorno suave em volta da mão (pares x,y em sequência, fecha sozinho).
+     * Cada dedo é uma curva suave (Catmull-Rom) pelas juntas, com borda dos dois lados e
+     * ponta arredondada. Os vales entre os dedos ligam o lado de dentro de um dedo ao lado
+     * de fora do seguinte. Fecha no antebraço.
      */
     private fun buildOutline(xy: FloatArray, aspect: Float): FloatArray {
-        fun px(i: Int) = xy[i * 2] * aspect
-        fun py(i: Int) = xy[i * 2 + 1]
-
-        val length = dist(px(0), py(0), px(9), py(9)).coerceAtLeast(1e-3f)
-        val w = length * FINGER_HALF_WIDTH
-
-        // Centro da palma, usado para saber qual lado de cada dedo fica para fora
-        val cx = listOf(0, 5, 9, 13, 17).map { px(it) }.average().toFloat()
-        val cy = listOf(0, 5, 9, 13, 17).map { py(it) }.average().toFloat()
-
-        val chains = arrayOf(intArrayOf(1, 2, 3, 4), intArrayOf(5, 6, 7, 8), intArrayOf(9, 10, 11, 12),
-            intArrayOf(13, 14, 15, 16), intArrayOf(17, 18, 19, 20))
+        val px = FloatArray(21) { xy[it * 2] * aspect }
+        val py = FloatArray(21) { xy[it * 2 + 1] }
+        val cx = (px[0] + px[5] + px[9] + px[13] + px[17]) / 5f
+        val cy = (py[0] + py[5] + py[9] + py[13] + py[17]) / 5f
+        val size = dist(px[0], py[0], px[9], py[9]).coerceAtLeast(1e-3f)
 
         val out = ArrayList<Float>()
         fun add(x: Float, y: Float) { out.add(x); out.add(y) }
 
-        // Pulso, um pouco para fora da mão
-        val wx = px(0) - cx
-        val wy = py(0) - cy
-        val wl = dist(wx, wy, 0f, 0f).coerceAtLeast(1e-4f)
-        val wristX = px(0) + wx / wl * w * 1.5f
-        val wristY = py(0) + wy / wl * w * 1.5f
-        add(wristX, wristY)
+        // Antebraço: dois pontos abaixo do pulso, saindo do lado do polegar e do mindinho
+        val awayX = px[0] - cx
+        val awayY = py[0] - cy
+        add(px[1] + (px[0] - px[1]) * 0.1f + awayX * 0.6f, py[1] + (py[0] - py[1]) * 0.1f + awayY * 0.6f)
 
-        // Para cada dedo: lado de fora (base→ponta), ponta, lado de dentro (ponta→base)
-        for (chain in chains) {
-            val base = chain[0]
-            val tip = chain[chain.size - 1]
-            var dxv = px(tip) - px(base)
-            var dyv = py(tip) - py(base)
-            val dl = dist(dxv, dyv, 0f, 0f).coerceAtLeast(1e-4f)
-            dxv /= dl
-            dyv /= dl
-            // normal perpendicular ao dedo
-            var nx = -dyv
-            var ny = dxv
-            // mantém a normal apontando para fora da palma
-            val mx = chain.map { px(it) }.average().toFloat() - cx
-            val my = chain.map { py(it) }.average().toFloat() - cy
-            if (nx * mx + ny * my < 0f) { nx = -nx; ny = -ny }
+        val chains = arrayOf(
+            intArrayOf(1, 2, 3, 4) to 0.095f,
+            intArrayOf(5, 6, 7, 8) to 0.085f,
+            intArrayOf(9, 10, 11, 12) to 0.088f,
+            intArrayOf(13, 14, 15, 16) to 0.083f,
+            intArrayOf(17, 18, 19, 20) to 0.077f,
+        )
+        for ((idx, widthRatio) in chains) {
+            val halfW = size * widthRatio
+            val (xs, ys) = sampleChain(idx, px, py)
+            val n = xs.size
 
-            val outPts = ArrayList<FloatArray>()
-            val inPts = ArrayList<FloatArray>()
-            for ((k, j) in chain.withIndex()) {
-                val taper = w * (1f - 0.25f * k / (chain.size - 1))
-                outPts.add(floatArrayOf(px(j) + nx * taper, py(j) + ny * taper))
-                inPts.add(floatArrayOf(px(j) - nx * taper, py(j) - ny * taper))
+            // Tangente e normal de cada amostra
+            val nx = FloatArray(n)
+            val ny = FloatArray(n)
+            for (k in 0 until n) {
+                val a = (k - 1).coerceAtLeast(0)
+                val b = (k + 1).coerceAtMost(n - 1)
+                var tx = xs[b] - xs[a]
+                var ty = ys[b] - ys[a]
+                val len = dist(tx, ty, 0f, 0f).coerceAtLeast(1e-6f)
+                tx /= len; ty /= len
+                nx[k] = -ty
+                ny[k] = tx
             }
-            for (p in outPts) add(p[0], p[1])
-            // ponta arredondada
-            add(px(tip) + dxv * w * 0.95f, py(tip) + dyv * w * 0.95f)
-            for (p in inPts.asReversed()) add(p[0], p[1])
+            // A normal aponta para fora da palma
+            val mx = xs.average().toFloat() - cx
+            val my = ys.average().toFloat() - cy
+            if (nx[n / 2] * mx + ny[n / 2] * my < 0f) {
+                for (k in 0 until n) { nx[k] = -nx[k]; ny[k] = -ny[k] }
+            }
+
+            // Lado de fora (base → ponta): afina um pouco em direção à ponta
+            val radius = FloatArray(n) { halfW * (1f - 0.22f * it / (n - 1)) }
+            for (k in 0 until n) add(xs[k] + nx[k] * radius[k], ys[k] + ny[k] * radius[k])
+
+            // Ponta arredondada: meio círculo do lado de fora até o lado de dentro
+            val last = n - 1
+            val tipX = xs[last]
+            val tipY = ys[last]
+            val tipR = radius[last]
+            // tangente da ponta = normal rotacionada de volta (normal = (-ty, tx))
+            val dx = -ny[last]
+            val dy = nx[last]
+            for (a in 1 until TIP_ARC_STEPS) {
+                val ang = Math.PI * a / TIP_ARC_STEPS
+                val c = Math.cos(ang).toFloat()
+                val sn = Math.sin(ang).toFloat()
+                add(tipX + tipR * (c * nx[last] + sn * dx), tipY + tipR * (c * ny[last] + sn * dy))
+            }
+
+            // Lado de dentro (ponta → base)
+            for (k in last downTo 0) add(xs[k] - nx[k] * radius[k], ys[k] - ny[k] * radius[k])
         }
 
-        // Ordem: pulso, polegar, indicador, médio, anelar, mindinho. O último ponto volta ao pulso.
-        // Entre dois dedos, o lado de dentro de um liga direto ao lado de fora do seguinte (o vale).
+        // Antebraço do lado do mindinho
+        add(px[17] + (px[0] - px[17]) * 0.1f + awayX * 0.6f, py[17] + (py[0] - py[17]) * 0.1f + awayY * 0.6f)
+
         return out.toFloatArray()
+    }
+
+    /**
+     * Linha suave pelas juntas de um dedo (Catmull-Rom). Retorna as coordenadas das amostras.
+     */
+    private fun sampleChain(idx: IntArray, px: FloatArray, py: FloatArray): Pair<FloatArray, FloatArray> {
+        val m = idx.size
+        val count = (m - 1) * CURVE_STEPS + 1
+        val xs = FloatArray(count)
+        val ys = FloatArray(count)
+        var out = 0
+        for (k in 0 until m - 1) {
+            val i0 = idx[(k - 1).coerceAtLeast(0)]
+            val i1 = idx[k]
+            val i2 = idx[k + 1]
+            val i3 = idx[(k + 2).coerceAtMost(m - 1)]
+            for (s in 0 until CURVE_STEPS) {
+                val t = s.toFloat() / CURVE_STEPS
+                xs[out] = catmull(px[i0], px[i1], px[i2], px[i3], t)
+                ys[out] = catmull(py[i0], py[i1], py[i2], py[i3], t)
+                out++
+            }
+        }
+        xs[out] = px[idx[m - 1]]
+        ys[out] = py[idx[m - 1]]
+        return xs to ys
+    }
+
+    private fun catmull(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {
+        val t2 = t * t
+        val t3 = t2 * t
+        return 0.5f * (2f * p1 + (-p0 + p2) * t +
+            (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 +
+            (-p0 + 3f * p1 - 3f * p2 + p3) * t3)
     }
 
     /** Converte um ponto normalizado da câmera (0..1) para o plano à frente da cabeça. */
@@ -232,8 +282,9 @@ class HandInteraction(private val ui: Ui) {
         private const val PINCH_ON = 0.055f
         private const val PINCH_OFF = 0.085f
         private const val FAR_DISTANCE = 6f
-        /** Meia largura do contorno de cada dedo, em relação ao tamanho da mão. */
-        private const val FINGER_HALF_WIDTH = 0.12f
+        /** Amostras entre duas juntas e passos da ponta arredondada. */
+        private const val CURVE_STEPS = 3
+        private const val TIP_ARC_STEPS = 6
 
         private fun normalize(v: FloatArray): FloatArray {
             val len = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
