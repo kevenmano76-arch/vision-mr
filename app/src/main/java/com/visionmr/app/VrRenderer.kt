@@ -215,16 +215,12 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
                 drawColorCube(pe, OUTLINE_COLOR)
             }
 
-            // Linha branca do indicador até o ponto atingido (ou até o horizonte)
-            segmentModel(hand.tip, 0, hand.end, 0, POINTER_THICKNESS, model)
+            // Bolinha: na mão (palma virada para longe) ou sobre a tela (palma virada para o menu)
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, hand.cursor[0], hand.cursor[1], hand.cursor[2])
+            val size = if (hand.onScreen) CURSOR_SIZE else CURSOR_SIZE * 0.6f
+            Matrix.scaleM(model, 0, size, size, size)
             drawColorCube(pe, POINTER_COLOR)
-
-            hand.hit?.let { hit ->
-                Matrix.setIdentityM(model, 0)
-                Matrix.translateM(model, 0, hit[0], hit[1], hit[2])
-                Matrix.scaleM(model, 0, CURSOR_SIZE, CURSOR_SIZE, CURSOR_SIZE)
-                drawColorCube(pe, POINTER_COLOR)
-            }
         }
         GlUtils.checkGlError("onDrawEye")
     }
@@ -340,7 +336,6 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
         private const val OUTLINE_THICKNESS = 0.0032f
         private const val OUTLINE_GLOW_THICKNESS = 0.02f
         private const val OUTLINE_HALO_THICKNESS = 0.034f
-        private const val POINTER_THICKNESS = 0.004f
         private const val CURSOR_SIZE = 0.02f
 
         private val WHITE = floatArrayOf(1f, 1f, 1f, 1f)

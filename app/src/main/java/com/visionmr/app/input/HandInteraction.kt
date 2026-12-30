@@ -22,9 +22,8 @@ class HandInteraction(private val ui: Ui) {
     class Visual(
         val isLeft: Boolean,
         val outline: FloatArray,  // contorno da mão: pontos x,y,z em sequência (fecha sozinho)
-        val tip: FloatArray,      // ponta do indicador
-        val end: FloatArray,      // fim da linha branca
-        val hit: FloatArray?,     // ponto atingido pelo raio (espaço da cabeça), se houver
+        val cursor: FloatArray,   // bolinha: na mão (palma virada para longe) ou na tela (palma virada para o menu)
+        val onScreen: Boolean,    // true quando a bolinha está sobre uma janela
     )
 
     private class PointerState {
@@ -122,9 +121,13 @@ class HandInteraction(private val ui: Ui) {
             for (i in 0 until outlineXy.size / 2) {
                 toHead(outlineXy[i * 2], outlineXy[i * 2 + 1], outline, i * 3)
             }
+            // Palma virada para o menu: a bolinha vai para a tela. Caso contrário, fica na mão.
             val hitHead = hit?.let { transformPoint(headView, it.point) }
-            val end = hitHead ?: scale(dirHead, FAR_DISTANCE)
-            visuals.add(Visual(hand.isLeft, outline, tip, end, hitHead))
+            val palmFacesMenu = isPalmFacingMenu(hand, xy)
+            val palmPoint = floatArrayOf(joints[9 * 3], joints[9 * 3 + 1], joints[9 * 3 + 2])
+            val onScreen = palmFacesMenu && hitHead != null
+            val cursor = if (onScreen) hitHead!! else palmPoint
+            visuals.add(Visual(hand.isLeft, outline, cursor, onScreen))
         }
 
         // Mão que saiu da câmera solta qualquer arrasto
@@ -134,6 +137,23 @@ class HandInteraction(private val ui: Ui) {
                 st.pinching = false
             }
         }
+    }
+
+    /**
+     * A palma está virada para o menu (para o lado do usuário)? Usa a orientação do triângulo
+     * punho–indicador–mindinho na imagem. Se a bolinha ficar invertida no celular, troque
+     * FLIP_PALM_SIGN para false.
+     */
+    private fun isPalmFacingMenu(hand: HandTracker.Hand, xy: FloatArray): Boolean {
+        val v1x = xy[5 * 2] - xy[0]
+        val v1y = xy[5 * 2 + 1] - xy[1]
+        val v2x = xy[17 * 2] - xy[0]
+        val v2y = xy[17 * 2 + 1] - xy[1]
+        val cross = v1x * v2y - v1y * v2x
+        // Para a mão esquerda o sinal se inverte (a imagem é espelhada entre as mãos)
+        val sign = cross > 0f
+        val facing = if (hand.isLeft) !sign else sign
+        return facing != FLIP_PALM_SIGN
     }
 
     /** Clique com o botão do viewer Cardboard: age sobre o que está no centro do olhar. */
@@ -282,6 +302,8 @@ class HandInteraction(private val ui: Ui) {
         private const val PINCH_ON = 0.055f
         private const val PINCH_OFF = 0.085f
         private const val FAR_DISTANCE = 6f
+        /** Inverta (true → false) se a bolinha aparecer no lado errado quando a palma vira para o menu. */
+        private const val FLIP_PALM_SIGN = false
         /** Amostras entre duas juntas e passos da ponta arredondada. */
         private const val CURVE_STEPS = 3
         private const val TIP_ARC_STEPS = 6
