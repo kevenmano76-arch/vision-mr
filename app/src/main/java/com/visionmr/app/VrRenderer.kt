@@ -218,7 +218,7 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
             // Bolinha: na mão (palma virada para longe) ou sobre a tela (palma virada para o menu)
             Matrix.setIdentityM(model, 0)
             Matrix.translateM(model, 0, hand.cursor[0], hand.cursor[1], hand.cursor[2])
-            val size = if (hand.onScreen) CURSOR_SIZE else CURSOR_SIZE * 0.6f
+            val size = if (hand.onScreen) CURSOR_SCREEN_SIZE else CURSOR_HAND_SIZE
             Matrix.scaleM(model, 0, size, size, size)
             drawColorCube(pe, POINTER_COLOR)
         }
@@ -333,15 +333,17 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
 
         /** Distância da câmera de fundo, na frente da cabeça (mesmo plano usado pelas mãos). */
         private const val CAMERA_DISTANCE = 2f
-        private const val OUTLINE_THICKNESS = 0.0032f
-        private const val OUTLINE_GLOW_THICKNESS = 0.02f
-        private const val OUTLINE_HALO_THICKNESS = 0.034f
-        private const val CURSOR_SIZE = 0.02f
+        private const val OUTLINE_THICKNESS = 0.0028f
+        private const val OUTLINE_GLOW_THICKNESS = 0.011f
+        private const val OUTLINE_HALO_THICKNESS = 0.026f
+        /** Bolinha: na mão (um pouco menor) e sobre a tela (maior, para aparecer bem). */
+        private const val CURSOR_HAND_SIZE = 0.045f
+        private const val CURSOR_SCREEN_SIZE = 0.06f
 
         private val WHITE = floatArrayOf(1f, 1f, 1f, 1f)
-        private val OUTLINE_COLOR = floatArrayOf(0.45f, 0.85f, 1f, 1f)
-        private val OUTLINE_GLOW_COLOR = floatArrayOf(0.2f, 0.6f, 1f, 0.3f)
-        private val OUTLINE_HALO_COLOR = floatArrayOf(0.1f, 0.4f, 1f, 0.12f)
+        private val OUTLINE_COLOR = floatArrayOf(0.85f, 0.96f, 1f, 1f)
+        private val OUTLINE_GLOW_COLOR = floatArrayOf(0.35f, 0.75f, 1f, 0.55f)
+        private val OUTLINE_HALO_COLOR = floatArrayOf(0.1f, 0.45f, 1f, 0.18f)
         private val POINTER_COLOR = floatArrayOf(1f, 1f, 1f, 1f)
 
         private fun normalize(v: FloatArray): FloatArray {

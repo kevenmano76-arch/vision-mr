@@ -179,7 +179,8 @@ class HandInteraction(private val ui: Ui) {
         val size = dist(px[0], py[0], px[9], py[9]).coerceAtLeast(1e-3f)
 
         val out = ArrayList<Float>()
-        fun add(x: Float, y: Float) { out.add(x); out.add(y) }
+        // Os pontos do contorno estão multiplicados pela proporção da câmera; volta para 0..1 antes de desenhar
+        fun add(x: Float, y: Float) { out.add(x / aspect); out.add(y) }
 
         // Antebraço: dois pontos abaixo do pulso, saindo do lado do polegar e do mindinho
         val awayX = px[0] - cx
