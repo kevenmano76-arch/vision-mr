@@ -197,23 +197,9 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
         // 3. Mãos (presas à cabeça): contorno azul brilhante e linha branca
         for (hand in interaction.visuals) {
             // Contorno em volta da mão: brilho largo e transparente por trás, depois o traço fino
-            val outline = hand.outline
-            val n = outline.size / 3
-            for (i in 0 until n) {
-                val j = (i + 1) % n
-                segmentModel(outline, i * 3, outline, j * 3, OUTLINE_HALO_THICKNESS, model)
-                drawColorCube(pe, OUTLINE_HALO_COLOR)
-            }
-            for (i in 0 until n) {
-                val j = (i + 1) % n
-                segmentModel(outline, i * 3, outline, j * 3, OUTLINE_GLOW_THICKNESS, model)
-                drawColorCube(pe, OUTLINE_GLOW_COLOR)
-            }
-            for (i in 0 until n) {
-                val j = (i + 1) % n
-                segmentModel(outline, i * 3, outline, j * 3, OUTLINE_THICKNESS, model)
-                drawColorCube(pe, OUTLINE_COLOR)
-            }
+            for (loop in hand.outline) drawLoop(loop, OUTLINE_HALO_THICKNESS, OUTLINE_HALO_COLOR)
+            for (loop in hand.outline) drawLoop(loop, OUTLINE_GLOW_THICKNESS, OUTLINE_GLOW_COLOR)
+            for (loop in hand.outline) drawLoop(loop, OUTLINE_THICKNESS, OUTLINE_COLOR)
 
             // Bolinha: na mão (palma virada para longe) ou sobre a tela (palma virada para o menu)
             Matrix.setIdentityM(model, 0)
@@ -223,6 +209,18 @@ class VrRenderer(private val ui: Ui) : CardboardView.Renderer {
             drawColorCube(pe, POINTER_COLOR)
         }
         GlUtils.checkGlError("onDrawEye")
+    }
+
+    /** Desenha uma linha do contorno: fechada dá a volta, aberta para no último ponto. */
+    private fun drawLoop(loop: HandInteraction.Loop, thickness: Float, color: FloatArray) {
+        val pts = loop.xyz
+        val n = pts.size / 3
+        val segments = if (loop.closed) n else n - 1
+        for (i in 0 until segments) {
+            val j = (i + 1) % n
+            segmentModel(pts, i * 3, pts, j * 3, thickness, model)
+            drawColorCube(pe, color)
+        }
     }
 
     override fun onFinishFrame(viewport: Viewport) {

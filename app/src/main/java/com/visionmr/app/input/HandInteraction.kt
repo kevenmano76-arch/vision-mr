@@ -4,25 +4,30 @@ import android.opengl.Matrix
 import com.visionmr.app.hand.HandTracker
 import com.visionmr.app.ui.Panel
 import com.visionmr.app.ui.Ui
-import kotlin.math.sqrt
-import kotlin.math.tan
+import kotlin.math.*
 
 /**
  * Converte as 21 posições de cada mão (da câmera) em:
- *  - um contorno brilhante em volta da mão, desenhado na frente do usuário;
- *  - um raio (linha branca) a partir do dedo indicador;
+ *  - um contorno brilhante que segue a silhueta da mão (dedos, vãos e palma);
+ *  - uma bolinha: na mão (palma virada para longe) ou sobre a tela (palma virada para o menu);
  *  - clique quando o polegar e o indicador se encontram (pinça);
  *  - arrasto de janelas pinçando fora dos botões.
+ *
+ * O contorno é o mesmo método do app web (cápsulas nos dedos e na palma, borda extraída por
+ * marching squares), portado para Kotlin.
  *
  * Tudo roda na thread de render.
  */
 class HandInteraction(private val ui: Ui) {
 
-    /** Dados de uma mão para o renderer. Todos os pontos estão no espaço da cabeça. */
+    /** Uma linha do contorno. Pontos x,y,z no espaço da cabeça. Fechada = dá a volta; aberta = traço (pulso). */
+    class Loop(val xyz: FloatArray, val closed: Boolean)
+
+    /** Dados de uma mão para o renderer. */
     class Visual(
         val isLeft: Boolean,
-        val outline: FloatArray,  // contorno da mão: pontos x,y,z em sequência (fecha sozinho)
-        val cursor: FloatArray,   // bolinha: na mão (palma virada para longe) ou na tela (palma virada para o menu)
+        val outline: List<Loop>,
+        val cursor: FloatArray,   // bolinha: na mão ou na tela
         val onScreen: Boolean,    // true quando a bolinha está sobre uma janela
     )
 
@@ -31,6 +36,8 @@ class HandInteraction(private val ui: Ui) {
         var dragPanel: Panel? = null
         var dragOffX = 0f
         var dragOffY = 0f
+        /** Um filtro por coordenada (21 pontos x 2) para o tremor parar quando a mão está parada. */
+        val filters = Array(42) { OneEuro() }
     }
 
     private val states = HashMap<String, PointerState>()
@@ -56,12 +63,15 @@ class HandInteraction(private val ui: Ui) {
         visuals.clear()
         ui.resetHover()
         val seen = HashSet<String>()
+        val now = System.nanoTime() / 1e9
 
         for (hand in hands) {
             val key = if (hand.isLeft) "L" else "R"
             seen.add(key)
             val st = states.getOrPut(key) { PointerState() }
-            val xy = hand.xy
+            val raw = hand.xy
+            // Filtro: coordenadas multiplicadas por 1000 para o filtro trabalhar em escala de pixels
+            val xy = FloatArray(42) { i -> st.filters[i].filter(raw[i] * 1000f, now) / 1000f }
 
             val joints = FloatArray(21 * 3)
             for (j in 0 until 21) {
@@ -115,19 +125,20 @@ class HandInteraction(private val ui: Ui) {
             }
             st.pinching = pinchNow
 
-            // Contorno da mão (em volta dos dedos) e linha branca
-            val outlineXy = buildOutline(xy, aspect)
-            val outline = FloatArray(outlineXy.size / 2 * 3)
-            for (i in 0 until outlineXy.size / 2) {
-                toHead(outlineXy[i * 2], outlineXy[i * 2 + 1], outline, i * 3)
+            // Contorno da mão: linhas em volta da mão, já no espaço da cabeça
+            val loops = buildHandLoops(xy, aspect).map { loop ->
+                val arr = FloatArray(loop.pts.size * 3)
+                loop.pts.forEachIndexed { i, q -> toHead(q.x / aspect, q.y, arr, i * 3) }
+                Loop(arr, loop.closed)
             }
+
             // Palma virada para o menu: a bolinha vai para a tela. Caso contrário, fica na mão.
             val hitHead = hit?.let { transformPoint(headView, it.point) }
             val palmFacesMenu = isPalmFacingMenu(hand, xy)
             val palmPoint = floatArrayOf(joints[9 * 3], joints[9 * 3 + 1], joints[9 * 3 + 2])
             val onScreen = palmFacesMenu && hitHead != null
             val cursor = if (onScreen) hitHead!! else palmPoint
-            visuals.add(Visual(hand.isLeft, outline, cursor, onScreen))
+            visuals.add(Visual(hand.isLeft, loops, cursor, onScreen))
         }
 
         // Mão que saiu da câmera solta qualquer arrasto
@@ -165,134 +176,11 @@ class HandInteraction(private val ui: Ui) {
         if (index >= 0) hit.panel.buttons[index].onClick()
     }
 
-    /**
-     * Contorno suave em volta da mão (pares x,y em sequência, fecha sozinho).
-     * Cada dedo é uma curva suave (Catmull-Rom) pelas juntas, com borda dos dois lados e
-     * ponta arredondada. Os vales entre os dedos ligam o lado de dentro de um dedo ao lado
-     * de fora do seguinte. Fecha no antebraço.
-     */
-    private fun buildOutline(xy: FloatArray, aspect: Float): FloatArray {
-        val px = FloatArray(21) { xy[it * 2] * aspect }
-        val py = FloatArray(21) { xy[it * 2 + 1] }
-        val cx = (px[0] + px[5] + px[9] + px[13] + px[17]) / 5f
-        val cy = (py[0] + py[5] + py[9] + py[13] + py[17]) / 5f
-        val size = dist(px[0], py[0], px[9], py[9]).coerceAtLeast(1e-3f)
-
-        val out = ArrayList<Float>()
-        // Os pontos do contorno estão multiplicados pela proporção da câmera; volta para 0..1 antes de desenhar
-        fun add(x: Float, y: Float) { out.add(x / aspect); out.add(y) }
-
-        // Antebraço: dois pontos abaixo do pulso, saindo do lado do polegar e do mindinho
-        val awayX = px[0] - cx
-        val awayY = py[0] - cy
-        add(px[1] + (px[0] - px[1]) * 0.1f + awayX * 0.6f, py[1] + (py[0] - py[1]) * 0.1f + awayY * 0.6f)
-
-        val chains = arrayOf(
-            intArrayOf(1, 2, 3, 4) to 0.095f,
-            intArrayOf(5, 6, 7, 8) to 0.085f,
-            intArrayOf(9, 10, 11, 12) to 0.088f,
-            intArrayOf(13, 14, 15, 16) to 0.083f,
-            intArrayOf(17, 18, 19, 20) to 0.077f,
-        )
-        for ((idx, widthRatio) in chains) {
-            val halfW = size * widthRatio
-            val (xs, ys) = sampleChain(idx, px, py)
-            val n = xs.size
-
-            // Tangente e normal de cada amostra
-            val nx = FloatArray(n)
-            val ny = FloatArray(n)
-            for (k in 0 until n) {
-                val a = (k - 1).coerceAtLeast(0)
-                val b = (k + 1).coerceAtMost(n - 1)
-                var tx = xs[b] - xs[a]
-                var ty = ys[b] - ys[a]
-                val len = dist(tx, ty, 0f, 0f).coerceAtLeast(1e-6f)
-                tx /= len; ty /= len
-                nx[k] = -ty
-                ny[k] = tx
-            }
-            // A normal aponta para fora da palma
-            val mx = xs.average().toFloat() - cx
-            val my = ys.average().toFloat() - cy
-            if (nx[n / 2] * mx + ny[n / 2] * my < 0f) {
-                for (k in 0 until n) { nx[k] = -nx[k]; ny[k] = -ny[k] }
-            }
-
-            // Lado de fora (base → ponta): afina um pouco em direção à ponta
-            val radius = FloatArray(n) { halfW * (1f - 0.22f * it / (n - 1)) }
-            for (k in 0 until n) add(xs[k] + nx[k] * radius[k], ys[k] + ny[k] * radius[k])
-
-            // Ponta arredondada: meio círculo do lado de fora até o lado de dentro
-            val last = n - 1
-            val tipX = xs[last]
-            val tipY = ys[last]
-            val tipR = radius[last]
-            // tangente da ponta = normal rotacionada de volta (normal = (-ty, tx))
-            val dx = -ny[last]
-            val dy = nx[last]
-            for (a in 1 until TIP_ARC_STEPS) {
-                val ang = Math.PI * a / TIP_ARC_STEPS
-                val c = Math.cos(ang).toFloat()
-                val sn = Math.sin(ang).toFloat()
-                add(tipX + tipR * (c * nx[last] + sn * dx), tipY + tipR * (c * ny[last] + sn * dy))
-            }
-
-            // Lado de dentro (ponta → base)
-            for (k in last downTo 0) add(xs[k] - nx[k] * radius[k], ys[k] - ny[k] * radius[k])
-        }
-
-        // Antebraço do lado do mindinho
-        add(px[17] + (px[0] - px[17]) * 0.1f + awayX * 0.6f, py[17] + (py[0] - py[17]) * 0.1f + awayY * 0.6f)
-
-        return out.toFloatArray()
-    }
-
-    /**
-     * Linha suave pelas juntas de um dedo (Catmull-Rom). Retorna as coordenadas das amostras.
-     */
-    private fun sampleChain(idx: IntArray, px: FloatArray, py: FloatArray): Pair<FloatArray, FloatArray> {
-        val m = idx.size
-        val count = (m - 1) * CURVE_STEPS + 1
-        val xs = FloatArray(count)
-        val ys = FloatArray(count)
-        var out = 0
-        for (k in 0 until m - 1) {
-            val i0 = idx[(k - 1).coerceAtLeast(0)]
-            val i1 = idx[k]
-            val i2 = idx[k + 1]
-            val i3 = idx[(k + 2).coerceAtMost(m - 1)]
-            for (s in 0 until CURVE_STEPS) {
-                val t = s.toFloat() / CURVE_STEPS
-                xs[out] = catmull(px[i0], px[i1], px[i2], px[i3], t)
-                ys[out] = catmull(py[i0], py[i1], py[i2], py[i3], t)
-                out++
-            }
-        }
-        xs[out] = px[idx[m - 1]]
-        ys[out] = py[idx[m - 1]]
-        return xs to ys
-    }
-
-    private fun catmull(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {
-        val t2 = t * t
-        val t3 = t2 * t
-        return 0.5f * (2f * p1 + (-p0 + p2) * t +
-            (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 +
-            (-p0 + 3f * p1 - 3f * p2 + p3) * t3)
-    }
-
     /** Converte um ponto normalizado da câmera (0..1) para o plano à frente da cabeça. */
     private fun toHead(x: Float, y: Float, out: FloatArray, offset: Int) {
         out[offset] = (x - 0.5f) * 2f * planeHalfW
         out[offset + 1] = -(y - 0.5f) * 2f * planeHalfH
         out[offset + 2] = -PLANE_DISTANCE
-    }
-
-    private fun dist(ax: Float, ay: Float, bx: Float, by: Float): Float {
-        val dx = ax - bx
-        val dy = ay - by
-        return sqrt(dx * dx + dy * dy)
     }
 
     companion object {
@@ -302,19 +190,13 @@ class HandInteraction(private val ui: Ui) {
         private val HALF_TAN = tan(Math.toRadians(30.0)).toFloat()
         private const val PINCH_ON = 0.055f
         private const val PINCH_OFF = 0.085f
-        private const val FAR_DISTANCE = 6f
         /** Inverta (true → false) se a bolinha aparecer no lado errado quando a palma vira para o menu. */
         private const val FLIP_PALM_SIGN = false
-        /** Amostras entre duas juntas e passos da ponta arredondada. */
-        private const val CURVE_STEPS = 3
-        private const val TIP_ARC_STEPS = 6
 
         private fun normalize(v: FloatArray): FloatArray {
             val len = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
             return floatArrayOf(v[0] / len, v[1] / len, v[2] / len)
         }
-
-        private fun scale(v: FloatArray, s: Float) = floatArrayOf(v[0] * s, v[1] * s, v[2] * s)
 
         private fun transformPoint(m: FloatArray, p: FloatArray): FloatArray {
             val r = FloatArray(4)
@@ -327,5 +209,263 @@ class HandInteraction(private val ui: Ui) {
             Matrix.multiplyMV(r, 0, m, 0, floatArrayOf(d[0], d[1], d[2], 0f), 0)
             return floatArrayOf(r[0], r[1], r[2])
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Contorno da mão (portado do app web, arquivo outline.ts). Trabalha em coordenadas px-aspecto:
+// x já multiplicado pela proporção da câmera, y normalizado (0..1).
+// ---------------------------------------------------------------------------------------------
+
+private const val OUTLINE_FIT = 1f
+/** Corte do contorno no pulso (em tamanhos da mão). Acima disso, a linha some. */
+private const val OUTLINE_CUT = 0.9f
+/** Espaçamento dos pontos da linha, em tamanhos da mão. Menos pontos = mais leve para o celular. */
+private const val OUTLINE_STEP = 0.07f
+
+private class P(val x: Float, val y: Float)
+
+private class OutLoop(val pts: List<P>, val closed: Boolean)
+
+private class Capsule(val ax: Float, val ay: Float, val bx: Float, val by: Float, val ra: Float, val rb: Float)
+
+private class Finger(val ids: IntArray, val radii: FloatArray)
+
+private val FINGERS = listOf(
+    Finger(intArrayOf(1, 2, 3, 4), floatArrayOf(0.21f, 0.165f, 0.135f, 0.115f)),     // polegar
+    Finger(intArrayOf(5, 6, 7, 8), floatArrayOf(0.14f, 0.125f, 0.11f, 0.1f)),        // indicador
+    Finger(intArrayOf(9, 10, 11, 12), floatArrayOf(0.14f, 0.125f, 0.11f, 0.1f)),     // médio
+    Finger(intArrayOf(13, 14, 15, 16), floatArrayOf(0.135f, 0.12f, 0.108f, 0.098f)), // anelar
+    Finger(intArrayOf(17, 18, 19, 20), floatArrayOf(0.13f, 0.112f, 0.098f, 0.09f)),  // mínimo
+)
+private val PALM_IDS = intArrayOf(0, 1, 2, 5, 9, 13, 17)
+
+private fun hdist(a: P, b: P): Float = sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+
+private fun segDist(x: Float, y: Float, ax: Float, ay: Float, bx: Float, by: Float, ra: Float, rb: Float): Float {
+    val dx = bx - ax
+    val dy = by - ay
+    val len = if (dx * dx + dy * dy == 0f) 1f else dx * dx + dy * dy
+    val t = (((x - ax) * dx + (y - ay) * dy) / len).coerceIn(0f, 1f)
+    val ex = x - ax - dx * t
+    val ey = y - ay - dy * t
+    return sqrt(ex * ex + ey * ey) - (ra + (rb - ra) * t)
+}
+
+private fun capsuleDist(x: Float, y: Float, c: Capsule): Float =
+    segDist(x, y, c.ax, c.ay, c.bx, c.by, c.ra, c.rb)
+
+/** Distância com sinal até o polígono da palma (negativo por dentro). */
+private fun polyDist(x: Float, y: Float, poly: List<P>): Float {
+    var best = Float.MAX_VALUE
+    var inside = false
+    var j = poly.size - 1
+    for (i in poly.indices) {
+        val a = poly[i]
+        val b = poly[j]
+        best = min(best, segDist(x, y, a.x, a.y, b.x, b.y, 0f, 0f))
+        if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside
+        j = i
+    }
+    return if (inside) -best else best
+}
+
+/** Marching squares: devolve as linhas de nível zero do campo, em volta das regiões negativas. */
+private fun marchingSquares(
+    field: (Float, Float) -> Float,
+    x0: Float, y0: Float, cols: Int, rows: Int, cell: Float,
+): List<List<P>> {
+    val values = FloatArray(cols * rows)
+    for (j in 0 until rows) for (i in 0 until cols) values[j * cols + i] = field(x0 + i * cell, y0 + j * cell)
+
+    val points = HashMap<Int, P>()
+    val links = HashMap<Int, MutableList<Int>>()
+
+    // dir 0 = aresta horizontal, 1 = aresta vertical
+    fun edge(i: Int, j: Int, dir: Int): Int {
+        val id = (j * cols + i) * 2 + dir
+        if (!points.containsKey(id)) {
+            val a = values[j * cols + i]
+            val b = if (dir == 1) values[(j + 1) * cols + i] else values[j * cols + i + 1]
+            val t = a / (a - b)
+            points[id] = if (dir == 0) P(x0 + (i + t) * cell, y0 + j * cell) else P(x0 + i * cell, y0 + (j + t) * cell)
+        }
+        return id
+    }
+
+    fun link(a: Int, b: Int) {
+        links.getOrPut(a) { mutableListOf() }.add(b)
+        links.getOrPut(b) { mutableListOf() }.add(a)
+    }
+
+    for (j in 0 until rows - 1) {
+        for (i in 0 until cols - 1) {
+            val tl = values[j * cols + i] < 0f
+            val tr = values[j * cols + i + 1] < 0f
+            val br = values[(j + 1) * cols + i + 1] < 0f
+            val bl = values[(j + 1) * cols + i] < 0f
+            val cut = ArrayList<Int>(4)
+            if (tl != tr) cut.add(edge(i, j, 0))
+            if (tr != br) cut.add(edge(i + 1, j, 1))
+            if (br != bl) cut.add(edge(i, j + 1, 0))
+            if (bl != tl) cut.add(edge(i, j, 1))
+            if (cut.size == 2) {
+                link(cut[0], cut[1])
+            } else if (cut.size == 4) {
+                if (tl) {
+                    link(cut[0], cut[1])
+                    link(cut[2], cut[3])
+                } else {
+                    link(cut[0], cut[3])
+                    link(cut[1], cut[2])
+                }
+            }
+        }
+    }
+
+    val loops = ArrayList<List<P>>()
+    val seen = HashSet<Int>()
+    for (start in links.keys.toList()) {
+        if (start in seen) continue
+        val loop = ArrayList<P>()
+        var current: Int? = start
+        while (current != null) {
+            seen.add(current)
+            loop.add(points[current]!!)
+            current = links[current]!!.firstOrNull { it !in seen }
+        }
+        if (loop.size > 8) loops.add(loop)
+    }
+    return loops
+}
+
+/** Suavização de média (laplaciana) em um laço fechado. */
+private fun smooth(loop: List<P>, passes: Int): List<P> {
+    var p = loop
+    val n = p.size
+    repeat(passes) {
+        val cur = p
+        p = List(n) { i ->
+            val a = cur[(i - 1 + n) % n]
+            val c = cur[i]
+            val b = cur[(i + 1) % n]
+            P((a.x + 2f * c.x + b.x) / 4f, (a.y + 2f * c.y + b.y) / 4f)
+        }
+    }
+    return p
+}
+
+/** Reamostra a linha por distância, para ter pontos espaçados de forma regular. */
+private fun resample(pts: List<P>, closed: Boolean, step: Float): List<P> {
+    if (pts.size < 2) return pts
+    val out = ArrayList<P>()
+    out.add(pts[0])
+    var carry = 0f
+    val segments = if (closed) pts.size else pts.size - 1
+    for (i in 0 until segments) {
+        val a = pts[i]
+        val b = pts[(i + 1) % pts.size]
+        val segLen = hdist(a, b)
+        var d = step - carry
+        while (d <= segLen) {
+            val t = d / segLen
+            out.add(P(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+            d += step
+        }
+        carry = segLen - (d - step)
+    }
+    if (!closed) out.add(pts.last())
+    return out
+}
+
+/** Contorno da mão: linhas fechadas (dedos e palma) e abertas (pulso, que some na ponta). */
+private fun buildHandLoops(xy: FloatArray, aspect: Float): List<OutLoop> {
+    val p = List(21) { P(xy[it * 2] * aspect, xy[it * 2 + 1]) }
+    val s = maxOf(hdist(p[0], p[9]), hdist(p[5], p[17]) * 1.35f, hdist(p[0], p[5]) * 0.9f, 0.02f)
+    val k = s * OUTLINE_FIT
+
+    // Direção do pulso em direção ao braço
+    val len = hdist(p[9], p[0]).coerceAtLeast(1e-6f)
+    val downX = (p[0].x - p[9].x) / len
+    val downY = (p[0].y - p[9].y) / len
+    val arm = P(p[0].x + downX * 1.2f * s, p[0].y + downY * 1.2f * s)
+
+    val caps = ArrayList<Capsule>()
+    for (f in FINGERS) {
+        for (i in 0 until 3) {
+            val a = p[f.ids[i]]
+            val b = p[f.ids[i + 1]]
+            caps.add(Capsule(a.x, a.y, b.x, b.y, f.radii[i] * k, f.radii[i + 1] * k))
+        }
+    }
+    caps.add(Capsule(p[0].x, p[0].y, p[17].x, p[17].y, 0.26f * k, 0.14f * k))
+    caps.add(Capsule(p[0].x, p[0].y, p[1].x, p[1].y, 0.27f * k, 0.22f * k))
+    caps.add(Capsule(p[0].x, p[0].y, arm.x, arm.y, 0.33f * k, 0.38f * k))
+
+    val palm = PALM_IDS.map { p[it] }
+    val palmRadius = 0.13f * k
+    val field = { x: Float, y: Float ->
+        var d = polyDist(x, y, palm) - palmRadius
+        for (c in caps) d = min(d, capsuleDist(x, y, c))
+        d
+    }
+
+    val all = p + arm
+    val margin = s * 0.55f
+    val minX = all.minOf { it.x } - margin
+    val minY = all.minOf { it.y } - margin
+    val maxX = all.maxOf { it.x } + margin
+    val maxY = all.maxOf { it.y } + margin
+    val cell = s / 30f
+    val cols = ceil((maxX - minX) / cell).toInt() + 1
+    val rows = ceil((maxY - minY) / cell).toInt() + 1
+    val raws = marchingSquares(field, minX, minY, cols, rows, cell)
+
+    val out = ArrayList<OutLoop>()
+    val depth = { q: P -> ((q.x - p[0].x) * downX + (q.y - p[0].y) * downY) / s }
+    for (raw in raws) {
+        val loop = smooth(raw, 4)
+        if (loop.none { depth(it) > OUTLINE_CUT }) {
+            out.add(OutLoop(resample(loop, true, s * OUTLINE_STEP), true))
+            continue
+        }
+        // Gira o laço para começar fora do corte, e separa os trechos que sobram
+        val first = loop.indexOfFirst { depth(it) > OUTLINE_CUT }
+        val rotated = loop.subList(first, loop.size) + loop.subList(0, first)
+        var run = ArrayList<P>()
+        for (q in rotated) {
+            if (depth(q) > OUTLINE_CUT) {
+                if (run.size >= 2) out.add(OutLoop(resample(run, false, s * OUTLINE_STEP), false))
+                run = ArrayList()
+            } else {
+                run.add(q)
+            }
+        }
+        if (run.size >= 2) out.add(OutLoop(resample(run, false, s * OUTLINE_STEP), false))
+    }
+    return out
+}
+
+/** Filtro One Euro: tira o tremor quando a mão está parada e quase não atrasa quando ela se move. */
+private class OneEuro(private val minCutoff: Float = 1.6f, private val beta: Float = 0.012f) {
+    private var x = 0f
+    private var dx = 0f
+    private var t = 0.0
+    private var started = false
+
+    private fun alpha(cutoff: Float, dt: Float): Float = 1f / (1f + 1f / (2f * PI.toFloat() * cutoff * dt))
+
+    fun filter(value: Float, time: Double): Float {
+        if (!started) {
+            started = true
+            x = value
+            t = time
+            return value
+        }
+        val dt = max((time - t).toFloat(), 0.001f)
+        t = time
+        dx += alpha(1f, dt) * ((value - x) / dt - dx)
+        x += alpha(minCutoff + beta * abs(dx), dt) * (value - x)
+        return x
     }
 }
