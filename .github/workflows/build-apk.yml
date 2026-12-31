@@ -1,0 +1,56 @@
+name: Build APK
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Instalar JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Instalar NDK, plataforma e build-tools
+        # O Android SDK já vem instalado nas máquinas do GitHub (ANDROID_HOME).
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "ndk;29.0.14206865" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Baixar Google Cardboard SDK e modelo de mãos
+        run: bash scripts/setup-cardboard-sdk.sh
+
+      - name: Gerar APK de debug
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Enviar APK como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: vision-mr-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Publicar release com o APK (só em tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk vision-mr.apk
+          gh release create "$GITHUB_REF_NAME" vision-mr.apk \
+            --title "Vision MR $GITHUB_REF_NAME" \
+            --notes "APK de teste do Vision MR."
